@@ -2,6 +2,8 @@
 
 A browser simulator of the CU Hyperloop tunnel boring machine's hexapod: the six-actuator Stewart platform between the front (cutterhead) and rear sections that both **steers** the machine and **propels** it in an inchworm gait. It runs the machine along the competition dig path and checks each step against the team's own hardware limits.
 
+![Simulator mid-way through the first 100 ft curve: machine cutting with the rear gripper locked, three legs over the actuator rating](docs/screenshot.png)
+
 ## Run
 
 ```bash
@@ -10,14 +12,6 @@ npm start           # serves on http://localhost:8080 (or: python3 -m http.serve
 ```
 
 Open `index.html` through a local server. ES modules don't load from `file://`. three.js is loaded from jsdelivr (`three@0.160.0`).
-
-### GitHub Pages
-
-`.github/workflows/pages.yml` runs the tests on every push to `main`. If they pass, it publishes `index.html` and `src/` to GitHub Pages.
-
-One-time setup: in the repo, go to **Settings → Pages → Source** and choose **GitHub Actions**.
-
-The site is then served at `https://<user>.github.io/<repo>/`. The team documents in `references/` are gitignored and never published.
 
 ## What you see
 
