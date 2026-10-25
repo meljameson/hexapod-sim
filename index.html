@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TBM Hexapod Simulator</title>
+  <link rel="stylesheet" href="src/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="bar">
+    <h1>TBM Hexapod Simulator</h1>
+    <div class="transport">
+      <button id="play" type="button" aria-label="Play">▶</button>
+      <label>Speed
+        <select id="speed">
+          <option value="60">60×</option>
+          <option value="300" selected>300×</option>
+          <option value="1200">1200×</option>
+          <option value="5000">5000×</option>
+        </select>
+      </label>
+      <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Time">
+      <span id="clock" class="mono">0:00:00</span>
+    </div>
+    <label class="preset">Hexapod
+      <select id="preset"></select>
+    </label>
+  </header>
+
+  <main class="layout">
+    <section class="viewport">
+      <div id="three"></div>
+      <div class="inset-label">Hexapod close-up (side view)</div>
+      <div class="view-controls">
+        <label><input type="checkbox" id="follow" checked> Follow machine</label>
+        <label><input type="checkbox" id="xray" checked> See-through shells</label>
+      </div>
+      <div id="readout" class="readout"></div>
+    </section>
+
+    <aside class="side">
+      <h2>Checks</h2>
+      <ul id="badges" class="badges"></ul>
+      <h2>Current state</h2>
+      <table id="legtable" class="legtable"></table>
+      <details>
+        <summary>Parameters</summary>
+        <form id="params" class="params"></form>
+      </details>
+      <details>
+        <summary>Sources &amp; assumptions</summary>
+        <div id="sources" class="sources"></div>
+      </details>
+    </aside>
+
+    <section class="plots" id="plots"></section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script type="module" src="src/ui.js"></script>
+</body>
+</html>

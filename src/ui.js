@@ -1,0 +1,312 @@
+import * as P from './params.js';
+import { simulate } from './machine.js';
+import { estimate } from './sensors.js';
+import { createPlot, fmt } from './plots.js';
+import { createScene } from './scene.js';
+
+const $ = (id) => document.getElementById(id);
+const LEG_COLORS = [1, 2, 3, 4, 5, 6].map((k) => `--series-${k}`);
+
+const cfg = {
+  path: { ...P.PATH },
+  hexapod: structuredClone(P.HEXAPOD_PRESETS.current),
+  actuator: { ...P.ACTUATOR },
+  machine: { ...P.MACHINE },
+  loads: { ...P.LOADS },
+  gait: { ...P.GAIT },
+  ballJoint: { ...P.BALL_JOINT },
+  sensors: structuredClone(P.SENSORS),
+};
+let presetKey = 'current';
+let sim = null, est = null, t = 0, playing = false;
+
+// ---------- parameters form ----------
+const FIELDS = [
+  ['Machine', [
+    ['Front section (ft)', () => cfg.machine.frontLength / 12, (x) => { cfg.machine.frontLength = x * 12; }, 0.1, true],
+    ['Rear section (ft)', () => cfg.machine.rearLength / 12, (x) => { cfg.machine.rearLength = x * 12; }, 0.1, true],
+    ['Articulation limit (°)', () => cfg.machine.articulationLimitDeg, (x) => { cfg.machine.articulationLimitDeg = x; }, 0.1],
+    ['Rear joint radius (in)', () => cfg.hexapod.rear.radius, (x) => { cfg.hexapod.rear.radius = x; }, 0.01, true],
+    ['Front joint radius (in)', () => cfg.hexapod.front.radius, (x) => { cfg.hexapod.front.radius = x; }, 0.01, true],
+  ]],
+  ['Loads', [
+    ['Thrust (lb)', () => cfg.loads.thrust, (x) => { cfg.loads.thrust = x; }, 10],
+    ['Cutterhead torque (ft·lb)', () => cfg.loads.cutterTorque, (x) => { cfg.loads.cutterTorque = x; }, 10],
+    ['Rear drag on retract (lb)', () => cfg.loads.rearDrag, (x) => { cfg.loads.rearDrag = x; }, 10],
+  ]],
+  ['Gait', [
+    ['Cutting advance (in/s)', () => cfg.gait.cutAdvanceRate, (x) => { cfg.gait.cutAdvanceRate = x; }, 0.01, true],
+    ['Gripper hand-off (s)', () => cfg.gait.gripperSwapTime, (x) => { cfg.gait.gripperSwapTime = x; }, 1],
+    ['Machine roll (°)', () => cfg.gait.rollDeg, (x) => { cfg.gait.rollDeg = x; }, 1],
+  ]],
+  ['Sensors & navigation', [
+    ['Surface locator fix (1 = on)', () => (cfg.sensors.sonde.enabled ? 1 : 0), (x) => { cfg.sensors.sonde.enabled = x >= 1; }, 1],
+    ['Fix spacing (ft)', () => cfg.sensors.sonde.everyFt, (x) => { cfg.sensors.sonde.everyFt = x; }, 1],
+    ['Gyro bias (°/hr, each IMU)', () => cfg.sensors.imu.gyroBiasDegPerHr, (x) => { cfg.sensors.imu.gyroBiasDegPerHr = x; }, 0.5],
+    ['Inclinometer bias max (°)', () => cfg.sensors.inclinometer.biasMax, (x) => { cfg.sensors.inclinometer.biasMax = x; }, 0.01],
+    ['String-pot linearity (mm)', () => cfg.sensors.stringPot.linearity * 25.4, (x) => { cfg.sensors.stringPot.linearity = x / 25.4; }, 0.1],
+    ['Joint free play (in)', () => cfg.ballJoint.freePlay, (x) => { cfg.ballJoint.freePlay = x; }, 0.005, true],
+    ['Hall counts / in', () => cfg.actuator.hallCountsPerInch, (x) => { cfg.actuator.hallCountsPerInch = x; }, 1, true],
+    ['Random seed', () => cfg.sensors.seed, (x) => { cfg.sensors.seed = x; }, 1],
+  ]],
+];
+
+function buildForm() {
+  const form = $('params');
+  form.innerHTML = '';
+  for (const [group, fields] of FIELDS) {
+    const fs = document.createElement('fieldset');
+    fs.innerHTML = `<legend>${group}</legend>`;
+    for (const [label, get, set, step, isEst] of fields) {
+      const l = document.createElement('label');
+      l.innerHTML = `<span class="${isEst ? 'est' : ''}">${label}</span>`;
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = step; input.value = +get().toFixed(4);
+      input.addEventListener('change', () => { if (Number.isFinite(+input.value)) { set(+input.value); rerun(); } });
+      l.appendChild(input);
+      fs.appendChild(l);
+    }
+    form.appendChild(fs);
+  }
+}
+
+function buildPresets() {
+  const sel = $('preset');
+  for (const [k, p] of Object.entries(P.HEXAPOD_PRESETS)) sel.add(new Option(p.label, k));
+  sel.value = presetKey;
+  sel.addEventListener('change', () => {
+    presetKey = sel.value;
+    cfg.hexapod = structuredClone(P.HEXAPOD_PRESETS[presetKey]);
+    buildForm();
+    rerun();
+  });
+}
+
+// ---------- plots ----------
+const plotsHost = $('plots');
+const seekTime = (hours) => setTime(hours * 3600);
+const plots = {
+  profile: createPlot(plotsHost, { title: 'Dig profile', sub: 'Planned centreline vs. on-board dead-reckoned estimate', onSeek: seekByX }),
+  nav: createPlot(plotsHost, { title: 'Navigation error', sub: 'Estimate minus truth at the front plate', onSeek: seekTime }),
+  art: createPlot(plotsHost, { title: 'Articulation (front vs. rear)', sub: 'True angle and what the leg sensors + forward kinematics report', onSeek: seekTime }),
+  legs: createPlot(plotsHost, { title: 'Leg lengths', sub: 'Ball centre to ball centre · 10 min window around the cursor', onSeek: seekTime }),
+  forces: createPlot(plotsHost, { title: 'Leg forces', sub: 'Thrust + cutterhead torque while cutting, rear drag while retracting (+ = push) · 10 min window', onSeek: seekTime }),
+  clear: createPlot(plotsHost, { title: 'Bore clearance margin', sub: 'Overcut clearance minus each section\'s bow in the curve', onSeek: seekTime }),
+  stroke: createPlot(plotsHost, { title: 'Advance per stroke', sub: 'Steering differentials shorten the usable 8 in stroke in the curves', onSeek: seekTime }),
+  duty: createPlot(plotsHost, { title: 'Actuator duty cycle', sub: 'On-time over a rolling 20 min window', onSeek: seekTime }),
+};
+
+function seekByX(xFt) {
+  const i = sim.samples.findIndex((s) => s.front.origin[0] / 12 >= xFt);
+  setTime(sim.samples[Math.max(0, i)].t);
+}
+
+function fillPlots() {
+  const S = sim.samples, E = est.per;
+  const hrs = S.map((s) => s.t / 3600);
+  const planned = [];
+  for (let s = 0; s <= sim.path.length; s += 6) planned.push(sim.path.poseAt(s));
+  plots.profile.setData({
+    xLabel: 'horizontal (ft)', yLabel: 'elevation (in)', unit: ' in',
+    series: [
+      { name: 'Planned', color: '--text-muted', x: planned.map((p) => p.x / 12), y: planned.map((p) => p.z) },
+      { name: 'Estimated', color: '--series-2', x: E.map((e) => e.nav[0] / 12), y: E.map((e) => e.nav[2]) },
+    ],
+    cursorPoints: () => {
+      const i = indexAt(t);
+      return [
+        { x: S[i].front.origin[0] / 12, y: S[i].front.origin[2], color: '--series-1' },
+        { x: E[i].nav[0] / 12, y: E[i].nav[2], color: '--series-2' },
+      ];
+    },
+  });
+  plots.nav.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: 'in', unit: ' in',
+    series: [
+      { name: 'Depth error', color: '--series-1', y: E.map((e) => e.navErr.depth) },
+      { name: 'Lateral error', color: '--series-2', y: E.map((e) => e.navErr.lateral) },
+    ],
+    refs: [{ y: 0, label: 'zero' }],
+  });
+  plots.art.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: 'deg', unit: '°',
+    series: [
+      { name: 'True', color: '--series-1', y: S.map((s) => s.articulation) },
+      { name: 'Measured (FK)', color: '--series-2', y: E.map((e) => e.articulation) },
+    ],
+    refs: [{ y: cfg.machine.articulationLimitDeg, label: `${cfg.machine.articulationLimitDeg}° limit` }],
+    yMin: 0,
+  });
+  const lim = sim.summary.legLimits;
+  plots.legs.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: 'in', unit: ' in',
+    window: 1 / 6,
+    series: S[0].legs.map((_, k) => ({ name: `Leg ${k + 1}`, color: LEG_COLORS[k], y: S.map((s) => s.legs[k]) })),
+    refs: [{ y: lim.min, label: `stroke ends ${fmt(lim.min)}–${fmt(lim.max)} in` }, { y: lim.max, label: '' }],
+  });
+  const rated = cfg.actuator.ratedDynamic / 1000;
+  plots.forces.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: 'kip', unit: ' kip',
+    window: 1 / 6,
+    series: S[0].forces.map((_, k) => ({ name: `Leg ${k + 1}`, color: LEG_COLORS[k], y: S.map((s) => s.forces[k] / 1000) })),
+    refs: [{ y: rated, label: `±${rated.toFixed(2)} kip rating` }, { y: -rated, label: '' }],
+  });
+  plots.clear.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: 'in', unit: ' in',
+    series: [
+      { name: 'Rear section', color: '--series-1', y: S.map((s) => s.clearRear.margin) },
+      { name: 'Front section', color: '--series-2', y: S.map((s) => s.clearFront.margin) },
+    ],
+    refs: [{ y: 0, label: 'touching the bore wall' }],
+  });
+  const full = sim.summary.strokes.slice(0, -1);   // the last stroke is cut short by the exit
+  plots.stroke.setData({
+    x: full.map((st) => S.find((s) => s.cycle === st.cycle).t / 3600), xLabel: 'time (h)', yLabel: 'in', unit: ' in',
+    series: [{ name: 'Advance', color: '--series-1', y: full.map((st) => st.advance) }],
+    yMin: 0,
+    refs: [{ y: cfg.actuator.stroke, label: `${cfg.actuator.stroke} in actuator stroke` }],
+  });
+  plots.duty.setData({
+    x: hrs, xLabel: 'time (h)', yLabel: '%', unit: ' %',
+    series: [{ name: 'Duty', color: '--series-1', y: S.map((s) => s.duty * 100) }],
+    refs: [{ y: cfg.actuator.dutyOnFraction * 100, label: `${cfg.actuator.dutyOnFraction * 100}% datasheet limit` }],
+    yMin: 0,
+  });
+}
+
+// ---------- checks ----------
+function badge(status, name, detail) {
+  const icon = { good: '✓', warning: '!', critical: '✕' }[status];
+  const label = { good: 'OK', warning: 'Marginal', critical: 'Exceeds' }[status];
+  return `<li class="${status}"><span class="icon" aria-label="${label}">${icon}</span><span class="name">${name} — ${label}</span><span class="detail">${detail}</span></li>`;
+}
+const grade = (ratio, warnAt = 0.85) => (ratio > 1 ? 'critical' : ratio > warnAt ? 'warning' : 'good');
+
+function fillBadges() {
+  const s = sim.summary, E = est.per;
+  const lim = cfg.machine.articulationLimitDeg;
+  const rated = cfg.actuator.ratedDynamic;
+  const strokes = s.strokes.slice(0, -1).map((x) => x.advance);
+  const minStroke = Math.min(...strokes);
+  const fkMax = Math.max(...E.map((e) => e.fkAngleErr));
+  const navLat = Math.max(...E.map((e) => Math.abs(e.navErr.lateral)));
+  const navDep = Math.max(...E.map((e) => Math.abs(e.navErr.depth)));
+  const hm = (sec) => `${Math.floor(sec / 3600)}:${String(Math.round(sec / 60) % 60).padStart(2, '0')}`;
+  const clr = (m) => (m < 0 ? 'critical' : m < 0.1 ? 'warning' : 'good');
+  $('badges').innerHTML = [
+    badge(clr(s.minClearRear), 'Rear section fits the curve', `Worst margin ${fmt(s.minClearRear)} in of ${fmt(cfg.machine.cutDiameter - cfg.machine.od)} in overcut (${fmt(cfg.machine.rearLength / 12)} ft rigid at R${fmt(cfg.path.radius / 12)} ft)`),
+    badge(clr(s.minClearFront), 'Front section fits the curve', `Worst margin ${fmt(s.minClearFront)} in`),
+    badge(grade(s.peakArticulation / lim, 0.9), 'Articulation', `Peak ${fmt(s.peakArticulation)}° vs ${lim}° limit`),
+    badge(grade(s.peakLegForce / rated), 'Leg force', `Peak ${fmt(s.peakLegForce / 1000)} kip vs ${fmt(rated / 1000)} kip dynamic rating`),
+    badge(minStroke < 0.9 * cfg.actuator.stroke ? 'warning' : 'good', 'Stroke per cycle', `${fmt(minStroke)}–${fmt(s.maxStroke)} in advance (steering uses the rest)`),
+    badge(grade(s.maxJoint / s.coneLimit), 'Ball-joint angle', `Max ${fmt(s.maxJoint)}° vs ~${fmt(s.coneLimit)}° socket cone`),
+    badge(grade(s.peakDuty / cfg.actuator.dutyOnFraction), 'Actuator duty', `Peak ${fmt(s.peakDuty * 100)}% vs ${cfg.actuator.dutyOnFraction * 100}% rating`),
+    badge(grade(fkMax / (0.25 * lim)), 'Articulation measurement', `FK error up to ${fmt(fkMax)}° (string pot ±${fmt(cfg.sensors.stringPot.linearity * 25.4)} mm, ${fmt(cfg.ballJoint.freePlay)} in play)`),
+    badge(grade(Math.max(navLat, navDep) / 24, 0.25), 'Navigation', `Max error ${fmt(navDep)} in depth, ${fmt(navLat)} in lateral${cfg.sensors.sonde.enabled ? ' (with surface fixes)' : ' (no surface fixes)'}`),
+    badge('good', 'Dig time', `${hm(s.totalTime)} total, ${hm(s.activeTime)} hexapod active, ${s.cycles} strokes (PROP: 5:50 / 3:00)`),
+  ].join('');
+}
+
+function fillSources() {
+  $('sources').innerHTML = `<ul>${Object.values(P.SOURCES).map((s) => `<li>${s}</li>`).join('')}</ul>
+    <p>${cfg.hexapod.note}</p>
+    <p>Values marked “est.” are inferred and should be replaced with CAD numbers. See README.md for the derivations and open questions.</p>`;
+}
+
+// ---------- time & animation ----------
+const scene = createScene($('three'));
+$('follow').addEventListener('change', (e) => scene.setFollow(e.target.checked));
+$('xray').addEventListener('change', (e) => scene.setXray(e.target.checked));
+$('play').addEventListener('click', () => {
+  playing = !playing;
+  if (playing && t >= sim.summary.totalTime) t = 0;
+  $('play').textContent = playing ? '❚❚' : '▶';
+  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+});
+$('scrub').addEventListener('input', (e) => setTime(e.target.value / 1000 * sim.summary.totalTime));
+
+function indexAt(time) {
+  const S = sim.samples;
+  let lo = 0, hi = S.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m].t <= time) lo = m; else hi = m; }
+  return S[hi].t <= time ? hi : lo;
+}
+
+function stateAt(time) {
+  const S = sim.samples, i = indexAt(time), j = Math.min(i + 1, S.length - 1);
+  const a = S[i], b = S[j];
+  const f = b.t > a.t ? Math.min(1, Math.max(0, (time - a.t) / (b.t - a.t))) : 0;
+  return {
+    i: f > 0.5 ? j : i, sample: f > 0.5 ? b : a,
+    sB: a.sB + (b.sB - a.sB) * f, sP: a.sP + (b.sP - a.sP) * f,
+    grips: (b.phase === 'swap' && f > 0.5) ? b.grips : (b.phase === 'swap' ? a.grips : b.grips),
+    phase: b.phase,
+  };
+}
+
+function setTime(time) {
+  t = Math.max(0, Math.min(time, sim.summary.totalTime));
+  refresh();
+}
+
+const PHASE = { start: 'Ready', extend: 'Cutting — rear gripped, legs extending', retract: 'Retracting — front gripped, rear pulled up', swap: 'Gripper hand-off' };
+
+function refresh() {
+  const st = stateAt(t);
+  scene.update(st, st.sample);
+  $('scrub').value = Math.round(t / sim.summary.totalTime * 1000);
+  const hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = Math.floor(t) % 60;
+  $('clock').textContent = `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  const s = st.sample, e = est.per[st.i];
+  const head = sim.path.poseAt(st.sP + cfg.machine.frontLength);
+  $('readout').innerHTML = `${PHASE[st.phase] ?? ''}<br>
+    Head ${fmt((st.sP + cfg.machine.frontLength - sim.path.entryS) / 12)} ft along route · depth ${fmt(-head.z)} in · heading ${fmt(head.heading * 180 / Math.PI)}°<br>
+    Articulation ${fmt(s.articulation)}° (measured ${fmt(e.articulation)}°) · grips: front ${st.grips.front ? 'ON' : 'off'}, rear ${st.grips.rear ? 'ON' : 'off'}`;
+  const rated = cfg.actuator.ratedDynamic, lim = sim.summary.legLimits;
+  $('legtable').innerHTML = `<tr><th>Leg</th><th>Length in</th><th>Stroke in</th><th>Force lb</th><th>Sensor in</th></tr>`
+    + s.legs.map((L, k) => `<tr><td><i class="swatch" style="background:var(${LEG_COLORS[k]})"></i>${k + 1}</td>
+      <td>${L.toFixed(2)}</td><td>${(L - lim.min).toFixed(2)}</td>
+      <td class="${Math.abs(s.forces[k]) > rated ? 'over' : ''}">${Math.round(s.forces[k])}${Math.abs(s.forces[k]) > rated ? ' ✕' : ''}</td>
+      <td>${e.meas[k].fused.toFixed(2)}</td></tr>`).join('');
+  const hrs = t / 3600;
+  for (const [k, p] of Object.entries(plots)) {
+    if (k === 'profile') p.setCursor(s.front.origin[0] / 12);
+    else p.setCursor(hrs);
+  }
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (playing && sim) {
+    t += dt * +$('speed').value;
+    if (t >= sim.summary.totalTime) { t = sim.summary.totalTime; playing = false; $('play').textContent = '▶'; }
+    refresh();
+  } else if (sim) {
+    scene.update(stateAt(t), stateAt(t).sample);
+  }
+  scene.render();
+  requestAnimationFrame(loop);
+}
+
+let timer = null;
+function rerun() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    try {
+      sim = simulate(cfg);
+      est = estimate(sim, cfg);
+    } catch (err) {
+      $('badges').innerHTML = badge('critical', 'Simulation failed', err.message);
+      return;
+    }
+    scene.setSim(sim);
+    fillPlots(); fillBadges(); fillSources();
+    setTime(Math.min(t, sim.summary.totalTime));
+  }, 150);
+}
+
+buildPresets();
+buildForm();
+rerun();
+requestAnimationFrame(loop);
