@@ -21,35 +21,75 @@ let presetKey = 'current';
 let sim = null, est = null, t = 0, playing = false;
 
 // ---------- parameters form ----------
+// [label, get, set, step, isEstimate, description]
 const FIELDS = [
   ['Machine', [
-    ['Front section (ft)', () => cfg.machine.frontLength / 12, (x) => { cfg.machine.frontLength = x * 12; }, 0.1, true],
-    ['Rear section (ft)', () => cfg.machine.rearLength / 12, (x) => { cfg.machine.rearLength = x * 12; }, 0.1, true],
-    ['Articulation limit (°)', () => cfg.machine.articulationLimitDeg, (x) => { cfg.machine.articulationLimitDeg = x; }, 0.1],
-    ['Rear joint radius (in)', () => cfg.hexapod.rear.radius, (x) => { cfg.hexapod.rear.radius = x; }, 0.01, true],
-    ['Front joint radius (in)', () => cfg.hexapod.front.radius, (x) => { cfg.hexapod.front.radius = x; }, 0.01, true],
+    ['Front section (ft)', () => cfg.machine.frontLength / 12, (x) => { cfg.machine.frontLength = x * 12; }, 0.1, true,
+      'Rigid length from the cutterhead face back to the front hexapod plate. Longer sections bow more in a curve and need more articulation.'],
+    ['Rear section (ft)', () => cfg.machine.rearLength / 12, (x) => { cfg.machine.rearLength = x * 12; }, 0.1, true,
+      'Rigid length from the rear hexapod plate to the tail. The longest section sets the tightest curve the machine fits through the 0.78 in overcut.'],
+    ['Articulation limit (°)', () => cfg.machine.articulationLimitDeg, (x) => { cfg.machine.articulationLimitDeg = x; }, 0.1, false,
+      'Maximum allowed angle between the front and rear sections. Used for the Articulation check and the limit line on the articulation plot. It does not constrain the motion.'],
+    ['Rear joint radius (in)', () => cfg.hexapod.rear.radius, (x) => { cfg.hexapod.rear.radius = x; }, 0.01, true,
+      'Radius of the circle through the ball-joint centres on the rear (base) plate. Larger radius = more torque capacity and smaller leg differences per degree of steering.'],
+    ['Front joint radius (in)', () => cfg.hexapod.front.radius, (x) => { cfg.hexapod.front.radius = x; }, 0.01, true,
+      'Radius of the circle through the ball-joint centres on the front (platform) plate.'],
   ]],
   ['Loads', [
-    ['Thrust (lb)', () => cfg.loads.thrust, (x) => { cfg.loads.thrust = x; }, 10],
-    ['Cutterhead torque (ft·lb)', () => cfg.loads.cutterTorque, (x) => { cfg.loads.cutterTorque = x; }, 10],
-    ['Rear drag on retract (lb)', () => cfg.loads.rearDrag, (x) => { cfg.loads.rearDrag = x; }, 10],
+    ['Thrust (lb)', () => cfg.loads.thrust, (x) => { cfg.loads.thrust = x; }, 10, false,
+      'Axial force the legs must push the front section forward with while cutting (cutterhead soil pressure + shell friction). Applied for the whole extend stroke.'],
+    ['Cutterhead torque (ft·lb)', () => cfg.loads.cutterTorque, (x) => { cfg.loads.cutterTorque = x; }, 10, false,
+      'Cutterhead reaction torque the hexapod must hold while cutting. Usually the largest contributor to leg force because the legs lean only ~7–10° off axis.'],
+    ['Rear drag on retract (lb)', () => cfg.loads.rearDrag, (x) => { cfg.loads.rearDrag = x; }, 10, false,
+      'Friction the legs pull against when dragging the rear section forward with the front gripper locked. Puts the legs in tension.'],
   ]],
   ['Gait', [
-    ['Cutting advance (in/s)', () => cfg.gait.cutAdvanceRate, (x) => { cfg.gait.cutAdvanceRate = x; }, 0.01, true],
-    ['Gripper hand-off (s)', () => cfg.gait.gripperSwapTime, (x) => { cfg.gait.gripperSwapTime = x; }, 1],
-    ['Machine roll (°)', () => cfg.gait.rollDeg, (x) => { cfg.gait.rollDeg = x; }, 1],
+    ['Cutting advance (in/s)', () => cfg.gait.cutAdvanceRate, (x) => { cfg.gait.cutAdvanceRate = x; }, 0.01, true,
+      'How fast the front section advances while cutting. Capped by the actuator speed under load (0.20–0.28 in/s). Sets the cutting time per stroke.'],
+    ['Gripper hand-off (s)', () => cfg.gait.gripperSwapTime, (x) => { cfg.gait.gripperSwapTime = x; }, 1, false,
+      'Time for each grip change (one gripper engages, the other releases). Two hand-offs per stroke. Actuators are idle during hand-offs, which counts toward the duty-cycle rest.'],
+    ['Machine roll (°)', () => cfg.gait.rollDeg, (x) => { cfg.gait.rollDeg = x; }, 1, false,
+      'Rotation of the whole machine about its axis (e.g. from cutterhead torque). The same steering then needs a different leg-length pattern.'],
   ]],
   ['Sensors & navigation', [
-    ['Surface locator fix (1 = on)', () => (cfg.sensors.sonde.enabled ? 1 : 0), (x) => { cfg.sensors.sonde.enabled = x >= 1; }, 1],
-    ['Fix spacing (ft)', () => cfg.sensors.sonde.everyFt, (x) => { cfg.sensors.sonde.everyFt = x; }, 1],
-    ['Gyro bias (°/hr, each IMU)', () => cfg.sensors.imu.gyroBiasDegPerHr, (x) => { cfg.sensors.imu.gyroBiasDegPerHr = x; }, 0.5],
-    ['Inclinometer bias max (°)', () => cfg.sensors.inclinometer.biasMax, (x) => { cfg.sensors.inclinometer.biasMax = x; }, 0.01],
-    ['String-pot linearity (mm)', () => cfg.sensors.stringPot.linearity * 25.4, (x) => { cfg.sensors.stringPot.linearity = x / 25.4; }, 0.1],
-    ['Joint free play (in)', () => cfg.ballJoint.freePlay, (x) => { cfg.ballJoint.freePlay = x; }, 0.005, true],
-    ['Hall counts / in', () => cfg.actuator.hallCountsPerInch, (x) => { cfg.actuator.hallCountsPerInch = x; }, 1, true],
-    ['Random seed', () => cfg.sensors.seed, (x) => { cfg.sensors.seed = x; }, 1],
+    ['Surface locator fix (1 = on)', () => (cfg.sensors.sonde.enabled ? 1 : 0), (x) => { cfg.sensors.sonde.enabled = x >= 1; }, 1, false,
+      'Periodic position fix from a walk-over locator tracking a sonde in the machine. Resets the dead-reckoned position and heading; without it lateral error grows with gyro drift.'],
+    ['Fix spacing (ft)', () => cfg.sensors.sonde.everyFt, (x) => { cfg.sensors.sonde.everyFt = x; }, 1, false,
+      'Distance along the route between surface locator fixes.'],
+    ['Gyro bias (°/hr, each IMU)', () => cfg.sensors.imu.gyroBiasDegPerHr, (x) => { cfg.sensors.imu.gyroBiasDegPerHr = x; }, 0.5, false,
+      'Uncorrected yaw drift of each VN-100 (datasheet in-run stability 5–10 °/hr). The four IMUs are averaged; magnetometer heading is assumed unusable underground.'],
+    ['Inclinometer bias max (°)', () => cfg.sensors.inclinometer.biasMax, (x) => { cfg.sensors.inclinometer.biasMax = x; }, 0.01, false,
+      'Worst-case fixed error of the pitch and roll inclinometers on the front section (TMS88B: ±0.15° typ, ±0.25° max). Pitch error turns directly into depth error.'],
+    ['String-pot linearity (mm)', () => cfg.sensors.stringPot.linearity * 25.4, (x) => { cfg.sensors.stringPot.linearity = x / 25.4; }, 0.1, false,
+      'Absolute length error of each wire-draw sensor (BCG08: ±2 mm). The string pots correct slow drift in the Hall counts, so this limits how well articulation can be measured.'],
+    ['Joint free play (in)', () => cfg.ballJoint.freePlay, (x) => { cfg.ballJoint.freePlay = x; }, 0.005, true,
+      'Lost motion per leg in the ball joints and clevis pins, taken up whenever a leg switches between pushing and pulling. The Hall encoders cannot see it.'],
+    ['Hall counts / in', () => cfg.actuator.hallCountsPerInch, (x) => { cfg.actuator.hallCountsPerInch = x; }, 1, true,
+      'Encoder resolution of each actuator. The datasheet table is ambiguous for the 2,698 lb model (91–249); measure counts over a full stroke.'],
+    ['Random seed', () => cfg.sensors.seed, (x) => { cfg.sensors.seed = x; }, 1, false,
+      'Seed for the simulated sensor errors. Change it to see a different but equally likely set of biases and noise.'],
   ]],
 ];
+
+// Info icon with a hover/focus tooltip; also announced to screen readers via aria-label.
+function infoIcon(text) {
+  const i = document.createElement('span');
+  i.className = 'info'; i.tabIndex = 0; i.textContent = 'i';
+  i.setAttribute('role', 'img'); i.setAttribute('aria-label', text);
+  const tip = $('tooltip');
+  const show = () => {
+    tip.textContent = text; tip.hidden = false;
+    const r = i.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8));
+    const below = r.bottom + 6 + tip.offsetHeight < window.innerHeight;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${below ? r.bottom + 6 : r.top - tip.offsetHeight - 6}px`;
+  };
+  const hide = () => { tip.hidden = true; };
+  i.addEventListener('mouseenter', show); i.addEventListener('focus', show);
+  i.addEventListener('mouseleave', hide); i.addEventListener('blur', hide);
+  return i;
+}
 
 function buildForm() {
   const form = $('params');
@@ -57,14 +97,17 @@ function buildForm() {
   for (const [group, fields] of FIELDS) {
     const fs = document.createElement('fieldset');
     fs.innerHTML = `<legend>${group}</legend>`;
-    for (const [label, get, set, step, isEst] of fields) {
+    for (const [label, get, set, step, isEst, info] of fields) {
+      const row = document.createElement('div');
+      row.className = 'param';
       const l = document.createElement('label');
       l.innerHTML = `<span class="${isEst ? 'est' : ''}">${label}</span>`;
       const input = document.createElement('input');
       input.type = 'number'; input.step = step; input.value = +get().toFixed(4);
       input.addEventListener('change', () => { if (Number.isFinite(+input.value)) { set(+input.value); rerun(); } });
       l.appendChild(input);
-      fs.appendChild(l);
+      row.append(l, infoIcon(info));
+      fs.appendChild(row);
     }
     form.appendChild(fs);
   }
@@ -306,6 +349,7 @@ function rerun() {
   }, 150);
 }
 
+for (const el of document.querySelectorAll('[data-info]')) el.after(infoIcon(el.dataset.info));
 buildPresets();
 buildForm();
 rerun();

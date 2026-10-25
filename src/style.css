@@ -108,7 +108,7 @@ label { color: var(--text-secondary); display: inline-flex; gap: 6px; align-item
   background: color-mix(in srgb, var(--surface-1) 85%, transparent); padding: 6px 10px; border-radius: 6px;
   font-variant-numeric: tabular-nums;
 }
-.side { grid-area: side; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 14px; overflow: auto; max-height: calc(100vh - 80px); position: sticky; top: 12px; align-self: start; }
+.side { grid-area: side; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 14px; align-self: start; }
 .plots { grid-area: plots; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); }
 
 .badges { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
@@ -132,7 +132,14 @@ summary { cursor: pointer; font-weight: 600; color: var(--text-secondary); }
 .params { display: grid; gap: 6px; margin-top: 8px; }
 .params fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px 8px; margin: 0; display: grid; gap: 4px; }
 .params legend { font-size: 12px; color: var(--text-muted); padding: 0 4px; }
+.params .param { display: grid; grid-template-columns: 1fr 18px; gap: 6px; align-items: center; }
 .params label { display: grid; grid-template-columns: 1fr 96px; font-size: 12px; }
+.info {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; flex: none;
+  border: 1px solid var(--text-muted); color: var(--text-secondary); font: 600 11px/1 system-ui, sans-serif;
+  font-style: italic; cursor: help; user-select: none;
+}
+.info:hover, .info:focus-visible { color: var(--text-primary); border-color: var(--text-primary); outline: none; }
 .params .est::after { content: " (est.)"; color: var(--text-muted); }
 .params input[type=number] { width: 96px; text-align: right; }
 .sources { font-size: 12px; color: var(--text-secondary); }
@@ -144,6 +151,7 @@ summary { cursor: pointer; font-weight: 600; color: var(--text-secondary); }
 .plot .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 .plot canvas { width: 100%; height: 200px; display: block; cursor: crosshair; }
 .tooltip {
+  max-width: 320px;
   position: fixed; z-index: 10; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .15); font-variant-numeric: tabular-nums;
@@ -152,7 +160,6 @@ summary { cursor: pointer; font-weight: 600; color: var(--text-secondary); }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; grid-template-areas: "view" "side" "plots"; padding: 12px 16px; }
-  .side { position: static; max-height: none; }
   .plots { grid-template-columns: 1fr; }
   .viewport { min-height: 360px; }
 }

@@ -19,7 +19,7 @@
     <h1>TBM Hexapod Simulator</h1>
     <div class="transport">
       <button id="play" type="button" aria-label="Play">▶</button>
-      <label>Speed
+      <label data-info="Simulated seconds per real second while playing. The full dig is about 6 hours.">Speed
         <select id="speed">
           <option value="60">60×</option>
           <option value="300" selected>300×</option>
@@ -27,10 +27,10 @@
           <option value="5000">5000×</option>
         </select>
       </label>
-      <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Time">
+      <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Time" data-info="Drag to jump anywhere in the dig. You can also click any time plot.">
       <span id="clock" class="mono">0:00:00</span>
     </div>
-    <label class="preset">Hexapod
+    <label class="preset" data-info="Joint layout. Current = 2026 waterjet plates (default). Original = 2023 weldments from the Kenny report, for comparison.">Hexapod
       <select id="preset"></select>
     </label>
   </header>
@@ -40,8 +40,8 @@
       <div id="three"></div>
       <div class="inset-label">Hexapod close-up (side view)</div>
       <div class="view-controls">
-        <label><input type="checkbox" id="follow" checked> Follow machine</label>
-        <label><input type="checkbox" id="xray" checked> See-through shells</label>
+        <label data-info="Keep the camera centred on the hexapod as the machine moves. Drag to orbit, scroll to zoom."><input type="checkbox" id="follow" checked> Follow machine</label>
+        <label data-info="Draw the section shells translucent so the legs and plates inside are visible."><input type="checkbox" id="xray" checked> See-through shells</label>
       </div>
       <div id="readout" class="readout"></div>
     </section>
