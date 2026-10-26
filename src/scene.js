@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { machinePose } from './machine.js';
 import { m3 } from './hexapod.js';
 
@@ -10,11 +11,17 @@ const T = (p) => new THREE.Vector3(p[0] * FT, p[2] * FT, -p[1] * FT);
 const Tdir = (d) => new THREE.Vector3(d[0], d[2], -d[1]);
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const INSET = 0.36;   // inset height as a fraction of the viewport
+// Starting camera offset from the entry point, in ft (back, up, toward the viewer).
+// Scale it to start further out or closer in.
+const START_VIEW = new THREE.Vector3(-8, 4, 12).multiplyScalar(1.8);
 
 export function createScene(host) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   host.appendChild(renderer.domElement);
+  const labels = new CSS2DRenderer();
+  labels.domElement.className = 'scene-labels';
+  host.appendChild(labels.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 2000);
   camera.layers.enable(1);
@@ -41,7 +48,67 @@ export function createScene(host) {
     joint: new THREE.MeshStandardMaterial({ color: 0xdddddd, metalness: 0.6, roughness: 0.3 }),
   };
 
-  let sim = null, parts = null, tunnel = null, tunnelDs = 6, follow = true, lastCenter = null;
+  let sim = null, parts = null, tunnel = null, tunnelDs = 6, follow = true, lastCenter = null, gauge = null;
+
+  // Text label in the main view only (layer 1 is hidden from the hexapod inset).
+  function label(text, cls = '') {
+    const el = document.createElement('div');
+    el.className = `scene-label ${cls}`;
+    el.textContent = text;
+    const o = new CSS2DObject(el);
+    o.layers.set(1);
+    return o;
+  }
+  function line(points, color, dashed = false) {
+    const g = new THREE.BufferGeometry().setFromPoints(points);
+    const m = dashed
+      ? new THREE.LineDashedMaterial({ color, dashSize: 0.25, gapSize: 0.2, transparent: true, opacity: 0.8 })
+      : new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 });
+    const l = new THREE.Line(g, m);
+    if (dashed) l.computeLineDistances();
+    l.layers.set(1);
+    return l;
+  }
+
+  // Scale references: distance stakes on the surface, depth lines beside the bore,
+  // and a live surface-to-cutterhead depth gauge.
+  function buildScale() {
+    const path = sim.path;
+    const ink = new THREE.Color(css('--text-secondary'));
+    const faint = new THREE.Color(css('--text-muted'));
+    const x0 = path.poseAt(path.entryS).x * FT, x1 = path.poseAt(path.exitS).x * FT;
+    const near = 2.2;                    // ft toward the default camera, clear of the bore
+
+    for (let d = 0; d <= x1 - x0 + 1e-6; d += 10) {
+      const x = x0 + d;
+      world.add(line([new THREE.Vector3(x, 0, -near), new THREE.Vector3(x, 0, near)], ink));
+      world.add(line([new THREE.Vector3(x, 0, near), new THREE.Vector3(x, 0.6, near)], ink));
+      const l = label(d === 0 ? '0 ft · entry' : `${d} ft`);
+      l.position.set(x, 0.85, near);
+      world.add(l);
+    }
+    const exit = label(`exit · ${(x1 - x0).toFixed(1)} ft`);
+    exit.position.set(x1, 1.4, near);
+    world.add(exit);
+
+    const maxDepth = Math.ceil(-Math.min(...Array.from({ length: 200 }, (_, i) => path.poseAt(path.length * i / 199).z)) * FT);
+    // Depth axis at the entry end: a vertical rule with a labelled tick per foot, and dashed
+    // depth lines running the length of the route.
+    world.add(line([new THREE.Vector3(x0, 0, near), new THREE.Vector3(x0, -maxDepth, near)], ink));
+    for (let dft = 1; dft <= maxDepth; dft++) {
+      world.add(line([new THREE.Vector3(x0 - 0.4, -dft, near), new THREE.Vector3(x0, -dft, near)], ink));
+      world.add(line([new THREE.Vector3(x0, -dft, near), new THREE.Vector3(x1, -dft, near)], faint, true));
+      const l = label(`${dft} ft deep`, 'axis');
+      l.position.set(x0 - 0.5, -dft, near);
+      l.center.set(1, 0.5);                    // right-align against the axis
+      world.add(l);
+    }
+
+    const gl = line([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)], new THREE.Color(css('--series-2')));
+    const gt = label('', 'gauge');
+    world.add(gl, gt);
+    gauge = { line: gl, text: gt };
+  }
 
   function cyl(r, len, material, open = false) {
     const g = new THREE.CylinderGeometry(r, r, len, 40, 1, open);
@@ -149,6 +216,7 @@ export function createScene(host) {
     soil.position.set(cx, -4.5, 0);
     soil.layers.set(1);
     world.add(ground, soil);
+    buildScale();
   }
 
   function setXray(on) {
@@ -197,6 +265,18 @@ export function createScene(host) {
       const segs = Math.max(0, Math.floor((state.sP + sim.cfg.machine.frontLength - sim.path.entryS) / tunnelDs));
       tunnel.geometry.setDrawRange(0, segs * tunnel.userData.radial * 6);
     }
+    if (gauge) {
+      const zf = m3.col(st.front.R, 2);
+      const tip = T(st.front.origin.map((c, k) => c + zf[k] * sim.cfg.machine.frontLength));
+      const below = tip.y < -0.05;
+      gauge.line.visible = gauge.text.visible = below;
+      if (below) {
+        gauge.line.geometry.setFromPoints([new THREE.Vector3(tip.x, 0, tip.z), tip]);
+        const inches = -tip.y * 12;
+        gauge.text.element.textContent = `${(inches / 12).toFixed(1)} ft (${inches.toFixed(0)} in) deep`;
+        gauge.text.position.set(tip.x + 0.9, tip.y / 2, tip.z);
+      }
+    }
     const center = T(st.rear.origin).lerp(T(st.front.origin), 0.5);
     if (follow) {
       if (lastCenter) camera.position.add(center.clone().sub(lastCenter));
@@ -218,6 +298,7 @@ export function createScene(host) {
     renderer.clear();
     camera.aspect = w / h; camera.updateProjectionMatrix();
     renderer.render(scene, camera);
+    labels.render(scene, camera);
     const ih = Math.round(h * INSET), iw = Math.round(ih * 1.5);
     renderer.setScissorTest(true);
     renderer.setScissor(w - iw - 8, 8, iw, ih);
@@ -228,7 +309,10 @@ export function createScene(host) {
     renderer.render(scene, inset);
   }
 
-  function resize() { renderer.setSize(host.clientWidth, host.clientHeight); }
+  function resize() {
+    renderer.setSize(host.clientWidth, host.clientHeight);
+    labels.setSize(host.clientWidth, host.clientHeight);
+  }
   new ResizeObserver(resize).observe(host);
   resize();
   renderer.autoClear = false;
@@ -238,7 +322,7 @@ export function createScene(host) {
       sim = s; buildWorld(); buildMachine(); lastCenter = null;
       const p = s.path.poseAt(s.path.entryS);
       controls.target.copy(T([p.x, 0, p.z]));
-      camera.position.copy(controls.target).add(new THREE.Vector3(-8, 4, 12));
+      camera.position.copy(controls.target).add(START_VIEW);
     },
     update, render,
     setFollow(on) { follow = on; },

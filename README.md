@@ -15,7 +15,7 @@ Open `index.html` through a local server. ES modules don't load from `file://`. 
 
 ## What you see
 
-- **3D view**: the machine inchworms through the bore. Legs are coloured by leg number, matching the plots, and pulse red when they exceed the actuator rating. Gripper tubes and shells light up when engaged. The inset is a side-on close-up of the hexapod.
+- **3D view**: the machine inchworms through the bore. For scale: surface stakes every 10 ft along the route, dashed depth lines every foot, a live surface-to-cutterhead depth gauge, and a 6 ft person at the launch point. Legs are coloured by leg number, matching the plots, and pulse red when they exceed the actuator rating. Gripper tubes and shells light up when engaged. The inset is a side-on close-up of the hexapod.
 - **Checks panel**: pass/marginal/exceeds badges for each design limit over the whole route.
 - **Plots** (hover for values, click to jump to that time):
   - dig profile
