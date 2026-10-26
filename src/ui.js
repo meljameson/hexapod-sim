@@ -17,12 +17,24 @@ const cfg = {
   ballJoint: { ...P.BALL_JOINT },
   sensors: structuredClone(P.SENSORS),
 };
-let presetKey = 'current';
+let presetKey = 'current', pathKey = 'pdb27';
 let sim = null, est = null, t = 0, playing = false;
 
 // ---------- parameters form ----------
 // [label, get, set, step, isEstimate, description]
 const FIELDS = [
+  ['Dig path', [
+    ['Curve radius (ft)', () => cfg.path.radius / 12, (x) => { cfg.path.radius = x * 12; }, 5, false,
+      'Radius of both vertical curves. Larger is gentler: less articulation, more bore clearance and longer strokes, but it needs more depth to complete a given turn.'],
+    ['Entry angle (°)', () => cfg.path.entryDeg, (x) => { cfg.path.entryDeg = x; }, 0.5, false,
+      'Downward launch angle. Curving from this angle to level is a vertical turn, so 5° or more satisfies the competition turn rule on its own.'],
+    ['Exit angle (°)', () => cfg.path.exitDeg, (x) => { cfg.path.exitDeg = x; }, 0.5, false,
+      'Upward angle at breakthrough. Steeper exits are less sensitive to depth error: each inch of depth error moves the surfacing point by 1/tan(angle) inches.'],
+    ['Centreline depth (in)', () => cfg.path.depth, (x) => { cfg.path.depth = x; }, 1, false,
+      'Depth of the tunnel centreline along the flat bottom. Crown depth = this minus the 12.4 in bore radius; the rules require the crown deeper than 0.5 m (19.7 in).'],
+    ['Span (m)', () => Math.round(cfg.path.span / 39.3701 * 100) / 100, (x) => { cfg.path.span = x * 39.3701; }, 0.5, false,
+      'Horizontal distance between where the centreline enters and leaves the ground. Sets the chainage (tunnel length).'],
+  ]],
   ['Machine', [
     ['Front section (ft)', () => cfg.machine.frontLength / 12, (x) => { cfg.machine.frontLength = x * 12; }, 0.1, true,
       'Rigid length from the cutterhead face back to the front hexapod plate. Longer sections bow more in a curve and need more articulation.'],
@@ -111,6 +123,18 @@ function buildForm() {
     }
     form.appendChild(fs);
   }
+}
+
+function buildPathPresets() {
+  const sel = $('pathPreset');
+  for (const [k, p] of Object.entries(P.PATH_PRESETS)) sel.add(new Option(p.label, k));
+  sel.value = pathKey;
+  sel.addEventListener('change', () => {
+    pathKey = sel.value;
+    cfg.path = { ...P.PATH_PRESETS[pathKey] };
+    buildForm();
+    rerun();
+  });
 }
 
 function buildPresets() {
@@ -218,12 +242,29 @@ function fillPlots() {
 }
 
 // ---------- checks ----------
-function badge(status, name, detail) {
+const LIMIT_WORDS = { good: 'OK', warning: 'Marginal', critical: 'Exceeds' };
+const RULE_WORDS = { good: 'Pass', warning: 'Close', critical: 'Fail' };
+function badge(status, name, detail, words = LIMIT_WORDS) {
   const icon = { good: '✓', warning: '!', critical: '✕' }[status];
-  const label = { good: 'OK', warning: 'Marginal', critical: 'Exceeds' }[status];
+  const label = words[status];
   return `<li class="${status}"><span class="icon" aria-label="${label}">${icon}</span><span class="name">${name} — ${label}</span><span class="detail">${detail}</span></li>`;
 }
 const grade = (ratio, warnAt = 0.85) => (ratio > 1 ? 'critical' : ratio > warnAt ? 'warning' : 'good');
+
+function fillRules() {
+  const s = sim.summary, R = P.RULES, last = est.per[est.per.length - 1].navErr;
+  const m = (inches) => `${(inches / 39.3701).toFixed(2)} m`;
+  const miss = Math.hypot(last.lateral, last.depth, last.along);
+  const turnNeeded = s.chainage > R.turnAfterChainage;
+  $('rules').innerHTML = [
+    badge(s.crownDepth > R.minCrownDepth ? (s.crownDepth > R.minCrownDepth + 4 ? 'good' : 'warning') : 'critical',
+      'Crown depth > 0.5 m', `Deepest crown ${m(s.crownDepth)} (${fmt(s.crownDepth)} in); ${fmt(s.crownDepth - R.minCrownDepth)} in of margin`, RULE_WORDS),
+    badge(!turnNeeded || s.maxTurn >= R.minTurnDeg ? (s.maxTurn >= R.minTurnDeg + 2 || !turnNeeded ? 'good' : 'warning') : 'critical',
+      'Turn ≥ 5°', `Largest turn ${fmt(s.maxTurn)}° over ${m(s.chainage)} of chainage`, RULE_WORDS),
+    badge(grade(miss / R.breakthroughTol, 0.6), 'Breakthrough within 0.5 m',
+      `Estimated position off by ${m(miss)} at exit (${fmt(Math.abs(last.lateral))} in lateral, ${fmt(Math.abs(last.depth))} in depth, ${fmt(Math.abs(last.along))} in along)${cfg.sensors.sonde.enabled ? '' : '. Turn on surface locator fixes in Parameters.'}`, RULE_WORDS),
+  ].join('');
+}
 
 function fillBadges() {
   const s = sim.summary, E = est.per;
@@ -253,6 +294,8 @@ function fillBadges() {
 function fillSources() {
   $('sources').innerHTML = `<ul>${Object.values(P.SOURCES).map((s) => `<li>${s}</li>`).join('')}</ul>
     <p>${cfg.hexapod.note}</p>
+    <p>Dig path: ${cfg.path.note ?? 'custom'}</p>
+    <p>${P.RULES.source}</p>
     <p>Values marked “est.” are inferred and should be replaced with CAD numbers. See README.md for the derivations and open questions.</p>`;
 }
 
@@ -344,12 +387,13 @@ function rerun() {
       return;
     }
     scene.setSim(sim);
-    fillPlots(); fillBadges(); fillSources();
+    fillPlots(); fillRules(); fillBadges(); fillSources();
     setTime(Math.min(t, sim.summary.totalTime));
   }, 150);
 }
 
 for (const el of document.querySelectorAll('[data-info]')) el.after(infoIcon(el.dataset.info));
+buildPathPresets();
 buildPresets();
 buildForm();
 rerun();

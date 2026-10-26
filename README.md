@@ -65,6 +65,32 @@ Everything in `src/params.js` carries a source:
 - Ball-joint drawings
 - Datasheets: actuator, string pot, inclinometer and IMU
 
+## Competition rules and the "happy path"
+
+The Competition rules panel checks the route against the alignment rules:
+- **Crown depth:** the tunnel crown (centreline depth minus the 12.4 in bore radius) must be deeper than 0.5 m at its deepest point.
+- **Turn:** tunnels longer than 10 m of chainage must include a vertical or horizontal turn of at least 5°. Curving from the launch angle to level counts as a vertical turn.
+- **Breakthrough:** the machine must break through within 0.5 m of the nominal alignment. The sim measures this as the on-board position estimate's error at the exit, the distance a steering system working from that estimate would miss by.
+
+The **Dig path** selector compares the team's plan with a "happy path": the gentlest curves the depth allows while meeting every rule with margin.
+
+| | PDB slide 27 | Happy path |
+|---|---|---|
+| Shape | 10° down, 100 ft radius arcs, 15° up | 10° down, 240 ft radius arcs, 10° up |
+| Chainage | 30.2 m | 30.1 m |
+| Crown depth (> 0.5 m) | 0.96 m | 0.90 m |
+| Largest turn (≥ 5°) | 15° | 10° |
+| Peak articulation | 4.7° | 2.0° |
+| Rear section bore clearance | −0.02 in (touches) | 0.45 in |
+| Shortest stroke | 6.6 in | 7.4 in |
+| Dig time | 6.2 h | 6.1 h |
+| Breakthrough error, no locator fixes | 4.0 m | 4.0 m |
+| Breakthrough error, fixes every 20 ft | 0.08 m | 0.10 m |
+
+The geometry is easy to fix by choosing gentler curves. Breakthrough accuracy is not a geometry problem: on either path, gyro drift alone puts the estimate about 4 m off sideways at the exit. Surface-locator fixes are what bring it under 0.5 m.
+
+Exit angle matters too. Each inch of depth error moves the surfacing point by `1/tan(exit angle)` inches: about 5.7 in at 10° and 3.7 in at 15°. A locator fix in the last few metres matters most on a shallow exit.
+
 ## Findings with the default (current) geometry
 
 1. **Where "2°" comes from: bore clearance.** The machine is 24.00 in across and cuts a 24.78 in bore, leaving 0.78 in of clearance. A rigid section of length L fits a curve of radius R only if `L²/8R ≤ 0.78 in`.

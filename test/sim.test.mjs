@@ -106,3 +106,18 @@ test('estimator: FK converges every step; sonde fixes bound lateral error', () =
   assert.ok(est.per.every((p) => p.fkConverged));
   assert.ok(Math.max(...est.per.map((p) => Math.abs(p.navErr.lateral))) < 24);
 });
+
+test('happy path meets the competition rules with machine margin', () => {
+  const sim = simulate(cfg({ path: P.PATH_PRESETS.happy }));
+  const s = sim.summary;
+  assert.ok(s.crownDepth > P.RULES.minCrownDepth, `crown ${s.crownDepth}`);
+  assert.ok(s.chainage > P.RULES.turnAfterChainage && s.maxTurn >= P.RULES.minTurnDeg, `turn ${s.maxTurn}`);
+  assert.ok(s.peakArticulation <= 2.05, `articulation ${s.peakArticulation}`);
+  assert.ok(s.minClearRear > 0, `rear clearance ${s.minClearRear}`);
+});
+
+test('PDB slide 27 path: crown 0.96 m, 15° largest turn', () => {
+  const s = simulate(cfg()).summary;
+  near(s.crownDepth / 39.3701, 0.955, 0.01, 'crown m');
+  near(s.maxTurn, 15, 1e-6, 'turn');
+});

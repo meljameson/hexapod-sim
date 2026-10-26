@@ -89,15 +89,31 @@ export const GAIT = {
   rollDeg: 0,                         // machine roll (both sections), deg
 };
 
-// Dig path from PDB slide 27 (inches). Tangent-line points (*) sit on the reference line
-// z = 0, 1181.10 in apart; bottom is 50.00 in below it; both curves are R1200.
-export const PATH = {
-  entryDeg: 10,
-  exitDeg: 15,
-  radius: 1200,
-  depth: 50.0,
-  span: 1181.10,
-  leadIn: 13.7 * 12 + 24,             // launch-stand straight behind the entry point
+// Dig paths (inches). Tangent-line points (*) sit on the reference line (ground surface)
+// z = 0, `span` apart; `depth` is the centreline depth of the flat bottom below it.
+const LEAD_IN = 13.7 * 12 + 24;       // launch-stand straight behind the entry point
+export const PATH_PRESETS = {
+  pdb27: {
+    label: 'PDB slide 27 (100 ft radius curves)',
+    note: 'Team plan: 10° entry, R1200 in arcs, 50 in deep, 15° exit, 1181.10 in between tangent points.',
+    entryDeg: 10, exitDeg: 15, radius: 1200, depth: 50.0, span: 1181.10, leadIn: LEAD_IN,
+  },
+  happy: {
+    label: 'Happy path (240 ft radius curves)',
+    note: '240 ft is the curve radius: the smallest that keeps front-to-rear articulation near 2° (≈ 8.2 ft between section centres ÷ radius). The rear section clears the bore, the crown is 0.9 m deep, and there are two 10° turns.',
+    entryDeg: 10, exitDeg: 10, radius: 240 * 12, depth: 48.0, span: 1181.10, leadIn: LEAD_IN,
+  },
+};
+export const PATH = PATH_PRESETS.pdb27;
+
+// Competition alignment rules (inches / degrees).
+const M = 39.3701;
+export const RULES = {
+  source: 'Competition rules: nominal tunnel alignment requirements (Rev A)',
+  breakthroughTol: 0.5 * M,           // breakthrough within 0.5 m of the nominal alignment
+  minCrownDepth: 0.5 * M,             // crown deeper than 0.5 m at the deepest point
+  minTurnDeg: 5,                      // a vertical or horizontal turn of at least 5°
+  turnAfterChainage: 10 * M,          // ...required for tunnels beyond 10 m of chainage
 };
 
 export const SENSORS = {

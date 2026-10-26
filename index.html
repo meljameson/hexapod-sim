@@ -30,6 +30,9 @@
       <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Time" data-info="Drag to jump anywhere in the dig. You can also click any time plot.">
       <span id="clock" class="mono">0:00:00</span>
     </div>
+    <label class="preset" data-info="Route to dig. PDB slide 27 is the team's plan (100 ft radius curves). Happy path uses the gentlest curves the depth allows while meeting the competition rules.">Dig path
+      <select id="pathPreset"></select>
+    </label>
     <label class="preset" data-info="Joint layout. Current = 2026 waterjet plates (default). Original = 2023 weldments from the Kenny report, for comparison.">Hexapod
       <select id="preset"></select>
     </label>
@@ -47,7 +50,9 @@
     </section>
 
     <aside class="side">
-      <h2>Checks</h2>
+      <h2>Competition rules</h2>
+      <ul id="rules" class="badges"></ul>
+      <h2>Machine checks</h2>
       <ul id="badges" class="badges"></ul>
       <h2>Current state</h2>
       <table id="legtable" class="legtable"></table>

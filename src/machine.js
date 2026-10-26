@@ -155,7 +155,13 @@ export function simulate(cfg) {
 
   const legsMin = Math.min(...samples.map((s) => Math.min(...s.legs)));
   const legsMax = Math.max(...samples.map((s) => Math.max(...s.legs)));
+  // Competition-rule quantities.
+  const depths = Array.from({ length: 400 }, (_, i) => -path.poseAt(path.entryS + (path.exitS - path.entryS) * i / 399).z);
+  const crownDepth = Math.max(...depths) - M.cutDiameter / 2;
+  const maxTurn = Math.max(0, ...path.segs.filter((g) => g.k !== 0).map((g) => g.len * g.k)) / D2R;
+
   const summary = {
+    crownDepth, maxTurn, chainage: path.exitS - path.entryS,
     cycles: cycle,
     totalTime: t,
     activeTime: onCum[onCum.length - 1],
