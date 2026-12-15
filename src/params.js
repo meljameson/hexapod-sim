@@ -51,7 +51,10 @@ export const ACTUATOR = {
   speedFullLoad: 0.20,
   dutyOnFraction: 0.20,               // 4 min on / 16 min off
   dutyWindow: 20 * 60,                // s
-  hallCountsPerInch: 91.44,           // ACT p.13 table is ambiguous for 2698 lb (91-249); measure
+  // Datasheet p.13 Hall table: the column headings are the HD3B ratings, but the HD3A row's five values line up
+  // with the five HD3A ratings (787/1124/1686/2248/2698), so the 2698 lb unit is the last: 248.92.
+  // Firmware assumes 1800-1850 pulses per 8 in stroke (~225-231/in); a measured full stroke settles it.
+  hallCountsPerInch: 248.92,
 };
 
 export const BALL_JOINT = {
@@ -90,7 +93,7 @@ export const GAIT = {
 };
 
 // Dig paths (inches). Tangent-line points (*) sit on the reference line (ground surface)
-// z = 0, `span` apart; `depth` is the centreline depth of the flat bottom below it.
+// z = 0, `span` apart; `depth` is the centerline depth of the flat bottom below it.
 const LEAD_IN = 13.7 * 12 + 24;       // launch-stand straight behind the entry point
 export const PATH_PRESETS = {
   pdb27: {
@@ -100,7 +103,7 @@ export const PATH_PRESETS = {
   },
   happy: {
     label: 'Happy path (240 ft radius curves)',
-    note: '240 ft is the curve radius: the smallest that keeps front-to-rear articulation near 2° (≈ 8.2 ft between section centres ÷ radius). The rear section clears the bore, the crown is 0.9 m deep, and there are two 10° turns.',
+    note: '240 ft is the curve radius: the smallest that keeps front-to-rear articulation near 2° (≈ 8.2 ft between section centers ÷ radius). The rear section clears the bore, the crown is 0.9 m deep, and there are two 10° turns.',
     entryDeg: 10, exitDeg: 10, radius: 240 * 12, depth: 48.0, span: 1181.10, leadIn: LEAD_IN,
   },
 };
@@ -120,7 +123,12 @@ export const SENSORS = {
   stringPot: { linearity: 2.0 / 25.4, resolution: 0.06 / 25.4, noise: 0.03 / 25.4, plateToPlate: true },
   hall: { countLossPerCycle: 0.02 },  // probability a leg drops one count per cycle
   inclinometer: { biasMax: 0.25, noise: 0.03 },             // deg; both on front section
-  imu: { count: 4, pitchRollRms: 0.5, gyroBiasDegPerHr: 5 },
+  // gyroBiasDegPerHr: fixed turn-on bias of each IMU. biasWander: in-run bias change (Gauss-Markov,
+  // correlation time biasWanderTauS). arw: angle random walk. VN-100-like values, unmeasured (NAV test 2.3).
+  imu: { count: 4, pitchRollRms: 0.5, gyroBiasDegPerHr: 5, biasWanderDegPerHr: 10, biasWanderTauS: 600, arwDegPerRtHr: 0.21 },
+  // Zero-rate update at each gripper hand-off: gyros averaged while the machine is still re-estimate
+  // the bias. settleS is ignored at the start of the hand-off; disturbance is vibration or creep (deg/hr rms).
+  zupt: { enabled: false, settleS: 5, disturbanceDegPerHr: 0 },
   sonde: { enabled: false, everyFt: 20, sigma: 1.0 },       // surface locator fix
   seed: 7,
 };

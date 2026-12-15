@@ -72,7 +72,7 @@ erDiagram
     }
     HALL_ENCODER {
         string type "incremental quadrature"
-        float counts_per_in "91-249 TBD"
+        float counts_per_in "248.92 datasheet"
     }
     STRING_POT {
         string model "SICK BCG08-L1KM03PP"

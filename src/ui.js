@@ -30,10 +30,10 @@ const FIELDS = [
       'Downward launch angle. Curving from this angle to level is a vertical turn, so 5° or more satisfies the competition turn rule on its own.'],
     ['Exit angle (°)', () => cfg.path.exitDeg, (x) => { cfg.path.exitDeg = x; }, 0.5, false,
       'Upward angle at breakthrough. Steeper exits are less sensitive to depth error: each inch of depth error moves the surfacing point by 1/tan(angle) inches.'],
-    ['Centreline depth (in)', () => cfg.path.depth, (x) => { cfg.path.depth = x; }, 1, false,
-      'Depth of the tunnel centreline along the flat bottom. Crown depth = this minus the 12.4 in bore radius; the rules require the crown deeper than 0.5 m (19.7 in).'],
+    ['Centerline depth (in)', () => cfg.path.depth, (x) => { cfg.path.depth = x; }, 1, false,
+      'Depth of the tunnel centerline along the flat bottom. Crown depth = this minus the 12.4 in bore radius; the rules require the crown deeper than 0.5 m (19.7 in).'],
     ['Span (m)', () => Math.round(cfg.path.span / 39.3701 * 100) / 100, (x) => { cfg.path.span = x * 39.3701; }, 0.5, false,
-      'Horizontal distance between where the centreline enters and leaves the ground. Sets the chainage (tunnel length).'],
+      'Horizontal distance between where the centerline enters and leaves the ground. Sets the chainage (tunnel length).'],
   ]],
   ['Machine', [
     ['Front section (ft)', () => cfg.machine.frontLength / 12, (x) => { cfg.machine.frontLength = x * 12; }, 0.1, true,
@@ -43,9 +43,9 @@ const FIELDS = [
     ['Articulation limit (°)', () => cfg.machine.articulationLimitDeg, (x) => { cfg.machine.articulationLimitDeg = x; }, 0.1, false,
       'Maximum allowed angle between the front and rear sections. Used for the Articulation check and the limit line on the articulation plot. It does not constrain the motion.'],
     ['Rear joint radius (in)', () => cfg.hexapod.rear.radius, (x) => { cfg.hexapod.rear.radius = x; }, 0.01, true,
-      'Radius of the circle through the ball-joint centres on the rear (base) plate. Larger radius = more torque capacity and smaller leg differences per degree of steering.'],
+      'Radius of the circle through the ball-joint centers on the rear (base) plate. Larger radius = more torque capacity and smaller leg differences per degree of steering.'],
     ['Front joint radius (in)', () => cfg.hexapod.front.radius, (x) => { cfg.hexapod.front.radius = x; }, 0.01, true,
-      'Radius of the circle through the ball-joint centres on the front (platform) plate.'],
+      'Radius of the circle through the ball-joint centers on the front (platform) plate.'],
   ]],
   ['Loads', [
     ['Thrust (lb)', () => cfg.loads.thrust, (x) => { cfg.loads.thrust = x; }, 10, false,
@@ -69,7 +69,17 @@ const FIELDS = [
     ['Fix spacing (ft)', () => cfg.sensors.sonde.everyFt, (x) => { cfg.sensors.sonde.everyFt = x; }, 1, false,
       'Distance along the route between surface locator fixes.'],
     ['Gyro bias (°/hr, each IMU)', () => cfg.sensors.imu.gyroBiasDegPerHr, (x) => { cfg.sensors.imu.gyroBiasDegPerHr = x; }, 0.5, false,
-      'Uncorrected yaw drift of each VN-100 (datasheet in-run stability 5–10 °/hr). The four IMUs are averaged; magnetometer heading is assumed unusable underground.'],
+      'Fixed turn-on yaw bias of each VN-100 (random sign per unit). The four IMUs are averaged; magnetometer heading is assumed unusable underground.'],
+    ['Gyro bias wander (°/hr)', () => cfg.sensors.imu.biasWanderDegPerHr, (x) => { cfg.sensors.imu.biasWanderDegPerHr = x; }, 0.5, false,
+      'How much each IMU\'s gyro bias drifts during the dig (random, correlated over about 10 min). A zero-rate update can only remove the bias as it was at the last hand-off, so this sets the error left with ZUPT on.'],
+    ['Gyro angle random walk (°/√hr)', () => cfg.sensors.imu.arwDegPerRtHr, (x) => { cfg.sensors.imu.arwDegPerRtHr = x; }, 0.01, false,
+      'Gyro white noise (VN-100 datasheet: about 0.21 °/√hr). Limits how well a short still period can measure the bias.'],
+    ['ZUPT at hand-offs (1 = on)', () => (cfg.sensors.zupt.enabled ? 1 : 0), (x) => { cfg.sensors.zupt.enabled = x >= 1; }, 1, false,
+      'Zero-rate update: while the machine is still during each gripper hand-off, average the gyros and take the result as the new bias. Removes the turn-on bias; what remains comes from bias wander, noise and disturbance.'],
+    ['ZUPT settle time (s)', () => cfg.sensors.zupt.settleS, (x) => { cfg.sensors.zupt.settleS = x; }, 1, false,
+      'Start of each hand-off ignored by the zero-rate update while the machine stops moving. The rest of the hand-off is the averaging window.'],
+    ['ZUPT disturbance (°/hr)', () => cfg.sensors.zupt.disturbanceDegPerHr, (x) => { cfg.sensors.zupt.disturbanceDegPerHr = x; }, 0.5, false,
+      'Rotation-rate error during the still period that the update mistakes for bias: pump or cutterhead vibration, the machine creeping or settling. 0 means truly still.'],
     ['Inclinometer bias max (°)', () => cfg.sensors.inclinometer.biasMax, (x) => { cfg.sensors.inclinometer.biasMax = x; }, 0.01, false,
       'Worst-case fixed error of the pitch and roll inclinometers on the front section (TMS88B: ±0.15° typ, ±0.25° max). Pitch error turns directly into depth error.'],
     ['String-pot linearity (mm)', () => cfg.sensors.stringPot.linearity * 25.4, (x) => { cfg.sensors.stringPot.linearity = x / 25.4; }, 0.1, false,
@@ -77,29 +87,51 @@ const FIELDS = [
     ['Joint free play (in)', () => cfg.ballJoint.freePlay, (x) => { cfg.ballJoint.freePlay = x; }, 0.005, true,
       'Lost motion per leg in the ball joints and clevis pins, taken up whenever a leg switches between pushing and pulling. The Hall encoders cannot see it.'],
     ['Hall counts / in', () => cfg.actuator.hallCountsPerInch, (x) => { cfg.actuator.hallCountsPerInch = x; }, 1, true,
-      'Encoder resolution of each actuator. The datasheet table is ambiguous for the 2,698 lb model (91–249); measure counts over a full stroke.'],
+      'Encoder resolution of each actuator. Datasheet: 248.92 pulses/in for the PA-HD3A 2,698 lb model. The firmware assumes 1,800–1,850 per 8 in stroke (~225–231/in); measure counts over a full stroke.'],
     ['Random seed', () => cfg.sensors.seed, (x) => { cfg.sensors.seed = x; }, 1, false,
       'Seed for the simulated sensor errors. Change it to see a different but equally likely set of biases and noise.'],
   ]],
 ];
 
-// Info icon with a hover/focus tooltip; also announced to screen readers via aria-label.
+// Info icon with a tooltip: hover or focus with a mouse, tap to toggle on touch (a tap elsewhere or a
+// scroll closes it). Also announced to screen readers via aria-label.
+let openInfo = null;
+function hideInfo() {
+  if (!openInfo) return;
+  const tip = $('tooltip');
+  if (tip.dataset.owner === 'info') tip.hidden = true;
+  openInfo = null;
+}
+document.addEventListener('pointerdown', (e) => { if (openInfo && !e.target.closest?.('.info')) hideInfo(); });
+window.addEventListener('scroll', hideInfo, { passive: true, capture: true });
+
 function infoIcon(text) {
   const i = document.createElement('span');
   i.className = 'info'; i.tabIndex = 0; i.textContent = 'i';
   i.setAttribute('role', 'img'); i.setAttribute('aria-label', text);
   const tip = $('tooltip');
   const show = () => {
-    tip.textContent = text; tip.hidden = false;
+    tip.textContent = text; tip.dataset.owner = 'info'; tip.hidden = false; openInfo = i;
     const r = i.getBoundingClientRect();
     const left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8));
     const below = r.bottom + 6 + tip.offsetHeight < window.innerHeight;
     tip.style.left = `${left}px`;
     tip.style.top = `${below ? r.bottom + 6 : r.top - tip.offsetHeight - 6}px`;
   };
-  const hide = () => { tip.hidden = true; };
-  i.addEventListener('mouseenter', show); i.addEventListener('focus', show);
-  i.addEventListener('mouseleave', hide); i.addEventListener('blur', hide);
+  const hide = () => { if (openInfo === i) hideInfo(); };
+  let touched = false;
+  i.addEventListener('pointerdown', (e) => { touched = e.pointerType !== 'mouse'; });
+  i.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') show(); });
+  i.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+  i.addEventListener('focus', () => { if (!touched) show(); });
+  i.addEventListener('blur', hide);
+  i.addEventListener('click', (e) => {
+    // Inside a <label>, a tap would otherwise focus or toggle the control next to it.
+    e.preventDefault(); e.stopPropagation();
+    if (touched) { if (openInfo === i) hide(); else show(); }
+    touched = false;
+  });
+  i.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   return i;
 }
 
@@ -153,10 +185,10 @@ function buildPresets() {
 const plotsHost = $('plots');
 const seekTime = (hours) => setTime(hours * 3600);
 const plots = {
-  profile: createPlot(plotsHost, { title: 'Dig profile', sub: 'Planned centreline vs. on-board dead-reckoned estimate', onSeek: seekByX }),
+  profile: createPlot(plotsHost, { title: 'Dig profile', sub: 'Planned centerline vs. on-board dead-reckoned estimate', onSeek: seekByX }),
   nav: createPlot(plotsHost, { title: 'Navigation error', sub: 'Estimate minus truth at the front plate', onSeek: seekTime }),
   art: createPlot(plotsHost, { title: 'Articulation (front vs. rear)', sub: 'True angle and what the leg sensors + forward kinematics report', onSeek: seekTime }),
-  legs: createPlot(plotsHost, { title: 'Leg lengths', sub: 'Ball centre to ball centre · 10 min window around the cursor', onSeek: seekTime }),
+  legs: createPlot(plotsHost, { title: 'Leg lengths', sub: 'Ball center to ball center · 10 min window around the cursor', onSeek: seekTime }),
   forces: createPlot(plotsHost, { title: 'Leg forces', sub: 'Thrust + cutterhead torque while cutting, rear drag while retracting (+ = push) · 10 min window', onSeek: seekTime }),
   clear: createPlot(plotsHost, { title: 'Bore clearance margin', sub: 'Overcut clearance minus each section\'s bow in the curve', onSeek: seekTime }),
   stroke: createPlot(plotsHost, { title: 'Advance per stroke', sub: 'Steering differentials shorten the usable 8 in stroke in the curves', onSeek: seekTime }),
@@ -286,7 +318,7 @@ function fillBadges() {
     badge(grade(s.maxJoint / s.coneLimit), 'Ball-joint angle', `Max ${fmt(s.maxJoint)}° vs ~${fmt(s.coneLimit)}° socket cone`),
     badge(grade(s.peakDuty / cfg.actuator.dutyOnFraction), 'Actuator duty', `Peak ${fmt(s.peakDuty * 100)}% vs ${cfg.actuator.dutyOnFraction * 100}% rating`),
     badge(grade(fkMax / (0.25 * lim)), 'Articulation measurement', `FK error up to ${fmt(fkMax)}° (string pot ±${fmt(cfg.sensors.stringPot.linearity * 25.4)} mm, ${fmt(cfg.ballJoint.freePlay)} in play)`),
-    badge(grade(Math.max(navLat, navDep) / 24, 0.25), 'Navigation', `Max error ${fmt(navDep)} in depth, ${fmt(navLat)} in lateral${cfg.sensors.sonde.enabled ? ' (with surface fixes)' : ' (no surface fixes)'}`),
+    badge(grade(Math.max(navLat, navDep) / 24, 0.25), 'Navigation', `Max error ${fmt(navDep)} in depth, ${fmt(navLat)} in lateral (${cfg.sensors.sonde.enabled ? 'with' : 'no'} surface fixes, ZUPT ${cfg.sensors.zupt.enabled ? 'on' : 'off'})`),
     badge('good', 'Dig time', `${hm(s.totalTime)} total, ${hm(s.activeTime)} hexapod active, ${s.cycles} strokes (PROP: 5:50 / 3:00)`),
   ].join('');
 }

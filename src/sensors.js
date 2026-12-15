@@ -34,11 +34,21 @@ export function estimate(sim, cfg) {
   let yawRate = 0;
   for (let k = 0; k < S.imu.count; k++) yawRate += (r.uni() < 0.5 ? -1 : 1) * S.imu.gyroBiasDegPerHr;
   yawRate /= S.imu.count;
+  // Time-varying gyro error, averaged over the IMUs (independent units, so sigma / sqrt(n)).
+  // Separate random stream so turning these on doesn't reshuffle the other sensors' errors.
+  const g = rng(S.seed ^ 0x9e3779b9);
+  const rootN = Math.sqrt(S.imu.count);
+  const wanderSigma = (S.imu.biasWanderDegPerHr || 0) / rootN;   // deg/hr, first-order Gauss-Markov
+  const tau = S.imu.biasWanderTauS || 600;
+  const arw = (S.imu.arwDegPerRtHr || 0) / rootN;                // deg/sqrt(hr)
+  const Z = S.zupt || { enabled: false };
+  let wander = wanderSigma * g.gauss();
+  let biasEst = 0, yawErr = 0, prevT = null, zuptCount = 0;   // deg/hr, deg, s
 
   const hallLoss = hex.legs.map(() => 0);
   const fused = hex.legs.map(() => null);
   let guess = null, prevD = null, lastCycle = 0;
-  let nav = null, lastFix = 0, yawFix = 0;
+  let nav = null, lastFix = 0;
   const out = [];
 
   for (const s of samples) {
@@ -67,7 +77,26 @@ export function estimate(sim, cfg) {
     // Front-section attitude from the inclinometers and gyros.
     const trueFrontPitch = Math.atan2(m3.col(s.front.R, 2)[2], Math.hypot(m3.col(s.front.R, 2)[0], m3.col(s.front.R, 2)[1]));
     const pitchF = trueFrontPitch + (pitchBias + S.inclinometer.noise * r.gauss()) * D2R;
-    const yaw = yawRate * (s.t / 3600) * D2R - yawFix;
+    // Heading error from integrating the gyros since the last sample.
+    if (prevT !== null && s.t > prevT) {
+      const dt = s.t - prevT, dtH = dt / 3600;
+      const still = s.phase === 'swap';
+      if (still && Z.enabled) {
+        // ZUPT/ZARU: the machine is stationary during a hand-off, so the gyros should read zero.
+        // Average them over the window after the machine settles and take that as the new bias
+        // estimate; hold heading while still. Disturbance models vibration or creep that the
+        // averaging mistakes for bias.
+        const win = Math.max(1, dt - (Z.settleS || 0)) / 3600;
+        biasEst = yawRate + wander + (arw / Math.sqrt(win)) * g.gauss() + (Z.disturbanceDegPerHr || 0) * g.gauss();
+        zuptCount++;
+      } else {
+        yawErr += (yawRate + wander - biasEst) * dtH + arw * Math.sqrt(dtH) * g.gauss();
+      }
+      const a = Math.exp(-dt / tau);
+      wander = wander * a + wanderSigma * Math.sqrt(1 - a * a) * g.gauss();
+    }
+    prevT = s.t;
+    const yaw = yawErr * D2R;
 
     // Dead reckoning of the front plate centre while it advances (rear gripped).
     const truth = s.front.origin;
@@ -83,7 +112,7 @@ export function estimate(sim, cfg) {
       lastFix = s.head;
       nav = [truth[0], truth[1] + S.sonde.sigma * r.gauss(), truth[2] + S.sonde.sigma * r.gauss()];
       // Successive fixes also give the heading; re-zero the gyro yaw to that accuracy.
-      yawFix = yaw + yawFix - Math.atan2(S.sonde.sigma * Math.SQRT2 * r.gauss(), S.sonde.everyFt * 12);
+      yawErr = Math.atan2(S.sonde.sigma * Math.SQRT2 * r.gauss(), S.sonde.everyFt * 12) / D2R;
     }
     prevD = est.D;
 
@@ -98,5 +127,5 @@ export function estimate(sim, cfg) {
       rollMeas: cfg.gait.rollDeg + rollBias,
     });
   }
-  return { per: out, yawRate, pitchBias };
+  return { per: out, yawRate, pitchBias, zuptCount };
 }

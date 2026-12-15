@@ -57,7 +57,7 @@ User decisions:
 | Sensor | Quantity | Key specs |
 |---|---|---|
 | String pot, SICK BCG08 | 1 per leg | Absolute; ±2 mm linearity, 0.06 mm resolution, 0–10 V |
-| Hall encoder | 1 per leg | Incremental; counts/in is a parameter (datasheet table is ambiguous, about 91–249) |
+| Hall encoder | 1 per leg | Incremental; 248.92 counts/in per the datasheet (firmware assumes ~225–231; measure) |
 | Inclinometer, TMS88B | 2, front section (pitch, roll) | ±0.15° typ / ±0.25° max, 0.01° resolution |
 | IMU, VN-100 | 4 | 0.5° pitch/roll RMS, gyro bias 5–10°/hr; magnetometer treated as unusable |
 

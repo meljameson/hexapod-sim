@@ -120,28 +120,62 @@ export function createPlot(host, opts) {
     }
   }
 
-  over.addEventListener('mousemove', (e) => {
-    if (!view) return;
+  // Pointer input. Mouse: hover shows the readout, click or drag seeks. Touch and pen: a tap seeks,
+  // a sideways drag scrubs with the readout above the finger, and a vertical swipe scrolls the page
+  // (touch-action: pan-y in the CSS hands vertical pans to the browser, which then cancels ours).
+  const xAt = (e, v = view) => {
     const r = over.getBoundingClientRect();
-    const px = e.clientX - r.left;
-    const x = view.x0 + (px - pad.l) / (view.w - pad.l - pad.r) * (view.x1 - view.x0);
-    drawCursor(x);
+    const x = v.x0 + (e.clientX - r.left - pad.l) / (v.w - pad.l - pad.r) * (v.x1 - v.x0);
+    return Math.min(v.x1, Math.max(v.x0, x));
+  };
+  function readout(e, x) {
     const rows = data.series.map((s) => {
       const xs = s.x ?? data.x;
       const i = nearest(xs, x);
       return `<div class="row"><span><i class="swatch" style="background:var(${s.color})"></i>${s.name}</span><b>${fmt(s.y[i])}${data.unit ?? ''}</b></div>`;
     });
     tip.innerHTML = `<div style="color:var(--text-secondary)">${data.xLabel}: ${fmt(x)}</div>${rows.join('')}`;
+    tip.dataset.owner = 'plot';
     tip.hidden = false;
-    const tx = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
-    tip.style.left = `${tx}px`; tip.style.top = `${e.clientY + 14}px`;
+    const mouse = e.pointerType === 'mouse';
+    const tx = Math.max(8, Math.min(e.clientX + (mouse ? 14 : -tip.offsetWidth / 2), window.innerWidth - tip.offsetWidth - 8));
+    const ty = mouse ? e.clientY + 14 : Math.max(8, e.clientY - tip.offsetHeight - 28);   // above the finger
+    tip.style.left = `${tx}px`; tip.style.top = `${ty}px`;
+  }
+  function clearReadout() { if (tip.dataset.owner === 'plot') tip.hidden = true; drawCursor(); }
+
+  let press = null;   // { id, x0px, view, dragging }
+  let hideTimer = 0;
+  over.addEventListener('pointerdown', (e) => {
+    if (!view || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    clearTimeout(hideTimer);
+    press = { id: e.pointerId, x0px: e.clientX, view: { ...view }, dragging: e.pointerType === 'mouse' };
+    if (press.dragging) { over.setPointerCapture(e.pointerId); opts.onSeek?.(xAt(e, press.view)); }
   });
-  over.addEventListener('mouseleave', () => { tip.hidden = true; drawCursor(); });
-  over.addEventListener('click', (e) => {
-    if (!view || !opts.onSeek) return;
-    const r = over.getBoundingClientRect();
-    opts.onSeek(view.x0 + (e.clientX - r.left - pad.l) / (view.w - pad.l - pad.r) * (view.x1 - view.x0));
+  over.addEventListener('pointermove', (e) => {
+    if (!view) return;
+    if (press && press.id === e.pointerId) {
+      if (!press.dragging && Math.abs(e.clientX - press.x0px) > 6) {
+        press.dragging = true; over.setPointerCapture(e.pointerId);
+      }
+      if (press.dragging) {
+        // Map with the view from the start of the drag, so a window that follows the cursor doesn't run away.
+        const x = xAt(e, press.view);
+        opts.onSeek?.(x); drawCursor(x); readout(e, x);
+        return;
+      }
+    }
+    if (e.pointerType === 'mouse') { const x = xAt(e); drawCursor(x); readout(e, x); }
   });
+  over.addEventListener('pointerup', (e) => {
+    if (!press || press.id !== e.pointerId) return;
+    const touch = e.pointerType !== 'mouse';
+    if (touch && !press.dragging) { const x = xAt(e, press.view); opts.onSeek?.(x); drawCursor(x); readout(e, x); }   // a tap
+    press = null;
+    if (touch) hideTimer = setTimeout(clearReadout, 2500);
+  });
+  over.addEventListener('pointercancel', () => { press = null; clearReadout(); });
+  over.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !press) clearReadout(); });
   new ResizeObserver(() => draw()).observe(base);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw());
 

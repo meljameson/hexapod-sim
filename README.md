@@ -40,7 +40,7 @@ Open `index.html` through a local server. ES modules don't load from `file://`. 
 | Gait | Rear grip → extend (cut) until the longest leg reaches its stroke end → hand-off → retract until the shortest leg reaches its end → hand-off. The retract is eased with a cubic Hermite curve. | `src/machine.js` |
 | Timing | Cutting at `cutAdvanceRate`. Retract at the actuator speed for the current load. 30 s per gripper hand-off. | `src/machine.js` |
 | Sensors | The table below lists the error modelled for each sensor. | `src/sensors.js` |
-| Navigation | Dead reckoning: stroke length from FK × heading. Pitch is the front inclinometer value blended with the FK articulation; yaw is integrated gyro. Optional surface-locator fixes. | `src/sensors.js` |
+| Navigation | Dead reckoning: stroke length from FK × heading. Pitch is the front inclinometer value blended with the FK articulation; yaw is integrated gyro, optionally with a zero-rate update (ZUPT) at each gripper hand-off. Optional surface-locator fixes. | `src/sensors.js` |
 
 Sensor error models:
 
@@ -50,7 +50,7 @@ Sensor error models:
 | String pots | ±2 mm linearity, resolution, noise |
 | Ball joints | Free play when the leg load reverses |
 | Inclinometers | Bias and noise |
-| Gyro | Drift, averaged over the 4 IMUs |
+| Gyro | Turn-on bias, in-run bias wander (Gauss-Markov) and angle random walk, averaged over the 4 IMUs; optional ZUPT at hand-offs with a settle time and a disturbance term |
 
 Frames: world x forward, y left, z up (inches). The hexapod frame is X = machine left, Y = up, Z = forward. Plate angles are measured looking forward, with the soil hose at 270° on both plates.
 
@@ -84,10 +84,11 @@ The **Dig path** selector compares the team's plan with a "happy path": the gent
 | Rear section bore clearance | −0.02 in (touches) | 0.45 in |
 | Shortest stroke | 6.6 in | 7.4 in |
 | Dig time | 6.2 h | 6.1 h |
-| Breakthrough error, no locator fixes | 4.0 m | 4.0 m |
-| Breakthrough error, fixes every 20 ft | 0.08 m | 0.10 m |
+| Breakthrough error, gyros only | 5.4 m | 5.4 m |
+| Breakthrough error, ZUPT at every hand-off | 0.20 m | 0.21 m |
+| Breakthrough error, fixes every 20 ft | 0.11 m | 0.11 m |
 
-The geometry is easy to fix by choosing gentler curves. Breakthrough accuracy is not a geometry problem: on either path, gyro drift alone puts the estimate about 4 m off sideways at the exit. Surface-locator fixes are what bring it under 0.5 m.
+The geometry is easy to fix by choosing gentler curves. Breakthrough accuracy is not a geometry problem: on either path, gyro drift alone puts the estimate about 5 m off sideways at the exit. A zero-rate update at each hand-off (re-measuring gyro bias while the machine is still) or surface-locator fixes bring it under 0.5 m. Over 200 seeds, ZUPT gives about 3 in median and 9 in 95th-percentile sideways error, if the machine is truly still; 5°/hr of vibration during the update raises the 95th percentile to about 24 in. Gyro error values are assumed (VN-100-like) until NAV test 2.3 measures them.
 
 Exit angle matters too. Each inch of depth error moves the surfacing point by `1/tan(exit angle)` inches: about 5.7 in at 10° and 3.7 in at 15°. A locator fix in the last few metres matters most on a shallow exit.
 
@@ -110,7 +111,7 @@ Exit angle matters too. Each inch of depth error moves the surfacing point by `1
 7. **Measuring articulation is hard.**
    - The ±2 mm string-pot linearity plus ~0.03 in of joint free play give up to **~0.9°** of FK angle error, about half the 2° budget. The Hall encoders are finer but only count relative movement and can lose counts.
    - The inclinometers (±0.15–0.25°) are the best pitch reference, but both sit on the front section.
-8. **Sideways drift can't be detected on board.** Gyro drift is ~5°/hr per IMU, and the magnetometers are unusable next to the motor and steel. That gives **~13 ft** of lateral error by the exit. Surface-locator (sonde) fixes every 20 ft keep it under ~8 in. Depth error stays at ~3–4 in because the inclinometers are good.
+8. **Sideways drift can't be detected on board.** Gyro drift is ~5°/hr per IMU, and the magnetometers are unusable next to the motor and steel. That gives **~13–18 ft** of lateral error by the exit. A zero-rate update at every hand-off brings it to ~8 in, provided the machine is truly still; surface-locator (sonde) fixes every 20 ft keep it under ~5 in. Depth error stays at ~3–4 in because the inclinometers are good.
 9. **Ball joints are fine.** The maximum joint angle is ~12° against a ~18° socket cone (neck Ø1.1 in, cap lip R0.787 at 0.625 in), assuming the sockets sit square to the plates.
 
 ## Assumptions and open items
@@ -121,7 +122,7 @@ Values marked *est.* in the UI are inferred. In priority order:
 2. **Front and rear rigid lengths and gripper positions** from CAD. The estimates are 4.6 ft and 7.3 ft. This decides whether the rear section fits the 100 ft curves.
 3. **Socket orientation:** square to the plates, or angled?
 4. **String-pot anchor points:** plate to plate (which captures free play), or along the actuator body?
-5. **Hall counts per inch for the 2,698 lb unit.** The datasheet table is ambiguous (91–249). Measure it.
+5. **Hall counts per inch for the 2,698 lb unit.** The datasheet gives **248.92 pulses/in** (its table is labelled with the HD3B ratings; the HD3A row lines up with the HD3A ratings, 2,698 lb last). The firmware assumes 1,800–1,850 pulses per 8 in stroke (~225–231/in), and its 1,800-count cap is only 7.23 in at 248.92. Count a full stroke on the bench to settle it.
 6. **IMU mounting locations.**
 
 Document inconsistencies:

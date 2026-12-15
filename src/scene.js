@@ -17,7 +17,7 @@ const START_VIEW = new THREE.Vector3(-8, 4, 12).multiplyScalar(1.8);
 
 export function createScene(host) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));   // phones report 3; 2 looks the same and renders far faster
   host.appendChild(renderer.domElement);
   const labels = new CSS2DRenderer();
   labels.domElement.className = 'scene-labels';
@@ -289,6 +289,7 @@ export function createScene(host) {
     inset.lookAt(center);
   }
 
+  let lastIh = -1;
   function render() {
     controls.update();
     const w = host.clientWidth, h = host.clientHeight;
@@ -299,7 +300,9 @@ export function createScene(host) {
     camera.aspect = w / h; camera.updateProjectionMatrix();
     renderer.render(scene, camera);
     labels.render(scene, camera);
-    const ih = Math.round(h * INSET), iw = Math.round(ih * 1.5);
+    // On a narrow (phone) viewport the 1.5:1 inset would cover half the scene, so cap its width.
+    const iw = Math.round(Math.min(h * INSET * 1.5, w * 0.45)), ih = Math.round(iw / 1.5);
+    if (ih !== lastIh) { lastIh = ih; host.parentElement.style.setProperty('--inset-h', `${ih}px`); }
     renderer.setScissorTest(true);
     renderer.setScissor(w - iw - 8, 8, iw, ih);
     renderer.setViewport(w - iw - 8, 8, iw, ih);
