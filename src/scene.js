@@ -59,6 +59,17 @@ export function createScene(host) {
     o.layers.set(1);
     return o;
   }
+  // Hide main-view labels whose anchor lands inside the inset, so "3 ft deep" etc. don't sit on top of it.
+  const _p = new THREE.Vector3();
+  function hideLabelsUnderInset(w, h, x, y, iw, ih) {
+    scene.traverseVisible((o) => {
+      if (!o.isCSS2DObject) return;
+      o.getWorldPosition(_p).project(camera);
+      const sx = (_p.x + 1) / 2 * w, sy = (1 - _p.y) / 2 * h;
+      const under = sx > x - 30 && sx < x + iw + 30 && sy > y - 10 && sy < y + ih + 10;
+      o.element.style.visibility = under ? 'hidden' : '';
+    });
+  }
   function line(points, color, dashed = false) {
     const g = new THREE.BufferGeometry().setFromPoints(points);
     const m = dashed
@@ -289,7 +300,7 @@ export function createScene(host) {
     inset.lookAt(center);
   }
 
-  let lastIh = -1;
+  let lastInset = '';
   function render() {
     controls.update();
     const w = host.clientWidth, h = host.clientHeight;
@@ -302,7 +313,14 @@ export function createScene(host) {
     labels.render(scene, camera);
     // On a narrow (phone) viewport the 1.5:1 inset would cover half the scene, so cap its width.
     const iw = Math.round(Math.min(h * INSET * 1.5, w * 0.45)), ih = Math.round(iw / 1.5);
-    if (ih !== lastIh) { lastIh = ih; host.parentElement.style.setProperty('--inset-h', `${ih}px`); }
+    const x = w - iw - 8, y = h - ih - 8;   // inset rectangle in CSS px, from the top-left
+    const key = `${w}x${h}:${iw}`;
+    if (key !== lastInset) {
+      lastInset = key;
+      host.parentElement.style.setProperty('--inset-top', `${y}px`);
+      host.parentElement.style.setProperty('--inset-w', `${iw}px`);
+    }
+    hideLabelsUnderInset(w, h, x, y, iw, ih);
     renderer.setScissorTest(true);
     renderer.setScissor(w - iw - 8, 8, iw, ih);
     renderer.setViewport(w - iw - 8, 8, iw, ih);

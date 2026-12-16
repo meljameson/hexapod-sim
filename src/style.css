@@ -106,7 +106,12 @@ label { color: var(--text-secondary); display: inline-flex; gap: 6px; align-item
 .scene-label.muted { color: var(--text-muted); background: none; }
 .scene-label.axis { color: var(--text-secondary); background: none; }
 .scene-label.gauge { color: var(--text-primary); font-weight: 600; border: 1px solid var(--series-2); }
-.inset-label { position: absolute; right: 12px; bottom: calc(var(--inset-h, 36%) + 14px); font-size: 12px; color: var(--text-secondary); pointer-events: none; }
+/* Sits inside the top-right corner of the inset (scene.js sets --inset-top / --inset-w). */
+.inset-label {
+  position: absolute; right: 12px; top: calc(var(--inset-top, 64%) + 4px); max-width: calc(var(--inset-w, 40%) - 8px);
+  font-size: 12px; color: var(--text-secondary); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--surface-1) 80%, transparent); padding: 1px 5px; border-radius: 4px;
+}
 .view-controls {
   position: absolute; left: 12px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px 14px;
   background: color-mix(in srgb, var(--surface-1) 85%, transparent); padding: 6px 10px; border-radius: 6px; font-size: 12px;
@@ -185,10 +190,13 @@ summary { cursor: pointer; font-weight: 600; color: var(--text-secondary); }
   .bar .preset { flex: 1 1 calc(100% - 32px); min-width: 0; white-space: nowrap; }   /* label + select on one row, info icon beside it */
   .bar .preset select { flex: 1 1 auto; min-width: 0; }
   .layout { padding: 8px; gap: 8px; }
-  .viewport { height: min(52vh, 420px); height: min(52svh, 420px); }
+  /* The readout moves out of the 3D view to a strip underneath, so it no longer covers the scene or the inset. */
+  .viewport { height: auto; display: flex; flex-direction: column; }
+  #three { position: relative; inset: auto; height: min(52vh, 420px); height: min(52svh, 420px); }
   .view-controls { left: 6px; top: 6px; padding: 4px 8px; gap: 4px 10px; font-size: 11px; }
-  .readout { left: 6px; bottom: 6px; padding: 4px 8px; font-size: 10.5px; line-height: 1.4; max-width: calc(55% - 12px); }
-  .inset-label { right: 8px; font-size: 10.5px; }
+  .readout { position: static; padding: 6px 10px; border-radius: 0; background: var(--surface-1); border-top: 1px solid var(--border); }
+  .inset-label { font-size: 10.5px; }
+  .wide-only { display: none; }
   .scene-label { font-size: 10px; }
   .side { padding: 4px 10px 10px; }
   .plot { padding: 8px 8px 4px; }
